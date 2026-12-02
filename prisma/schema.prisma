@@ -1,0 +1,226 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CLIENT_OWNER
+  CLIENT_STAFF
+  SUPER_ADMIN
+}
+
+enum BusinessType {
+  CAFE
+  RESTAURANT
+  CLINIC
+  RETAIL
+  HOTEL
+}
+
+enum SiteStatus {
+  PILOT
+  ACTIVE
+  SUSPENDED
+}
+
+enum AutonomousMode {
+  AUTONOMOUS
+  ALERT_ONLY
+}
+
+enum SegmentStatus {
+  HEALTHY
+  LIMITED
+  DEGRADED
+}
+
+enum AgentStatus {
+  ONLINE
+  OFFLINE
+}
+
+enum IncidentStatus {
+  ACTIVE
+  RECOVERED
+  ALERTED
+}
+
+enum TriggerType {
+  LATENCY_SPIKE
+  PACKET_LOSS
+  FAULT_INJECTION
+  UPSTREAM_JITTER
+}
+
+enum LicenseTier {
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+enum LicenseStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+model Organization {
+  id           String       @id @default(cuid())
+  name         String
+  businessType BusinessType @default(CAFE)
+  contactEmail String
+  contactPhone String
+  tier         LicenseTier  @default(PRO)
+  status       SiteStatus   @default(ACTIVE)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  users User[]
+  sites Site[]
+}
+
+model User {
+  id             String        @id @default(cuid())
+  email          String        @unique
+  passwordHash   String
+  name           String
+  role           UserRole      @default(CLIENT_OWNER)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  auditLogs AuditLog[]
+}
+
+model Site {
+  id                         String         @id @default(cuid())
+  organizationId             String
+  organization               Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name                       String
+  city                       String
+  address                    String
+  status                     SiteStatus     @default(ACTIVE)
+  autonomousMode             AutonomousMode @default(AUTONOMOUS)
+  posLatencyLimitMs          Int            @default(80)
+  packetLossLimitPct         Float          @default(2.0)
+  mustLastSeconds            Int            @default(10)
+  guestDeviceLimitMbps       Int            @default(3)
+  guestPoolCapMbps           Int            @default(40)
+  releaseAfterStableMinutes  Int            @default(15)
+  createdAt                  DateTime       @default(now())
+  updatedAt                  DateTime       @updatedAt
+
+  segments   VlanSegment[]
+  agents     AgentNode[]
+  telemetry  TelemetrySample[]
+  incidents  Incident[]
+  licenses   LicenseKey[]
+  auditLogs  AuditLog[]
+}
+
+model VlanSegment {
+  id             String        @id @default(cuid())
+  siteId         String
+  site           Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  vlanId         Int
+  name           String
+  cidr           String
+  deviceCount    Int           @default(0)
+  isProtected    Boolean       @default(false)
+  status         SegmentStatus @default(HEALTHY)
+  currentCapMbps Int?
+
+  @@unique([siteId, vlanId])
+}
+
+model AgentNode {
+  id              String      @id @default(cuid())
+  siteId          String
+  site            Site        @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  agentKey        String      @unique
+  hostname        String
+  managementIp    String      @default("10.10.99.10")
+  firmwareVersion String      @default("v1.4.2")
+  cpuPct          Float       @default(12.4)
+  memPct          Float       @default(38.1)
+  status          AgentStatus @default(ONLINE)
+  lastHeartbeatAt DateTime    @default(now())
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  telemetry TelemetrySample[]
+  incidents Incident[]
+}
+
+model TelemetrySample {
+  id               String    @id @default(cuid())
+  siteId           String
+  site             Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  agentId          String
+  agent            AgentNode @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  posLatencyMs     Float
+  packetLossPct    Float
+  guestTrafficMbps Float
+  mitigationActive Boolean   @default(false)
+  sampledAt        DateTime  @default(now())
+
+  @@index([siteId, sampledAt])
+}
+
+model Incident {
+  id                  String         @id @default(cuid())
+  siteId              String
+  site                Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  agentId             String?
+  agent               AgentNode?     @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  triggerType         TriggerType    @default(LATENCY_SPIKE)
+  triggerSummary      String
+  actionSummary       String
+  recoveryDurationSec Int?
+  status              IncidentStatus @default(RECOVERED)
+  detectAt            DateTime
+  detectNote          String
+  decideAt            DateTime
+  decideNote          String
+  actAt               DateTime
+  actNote             String
+  verifyAt            DateTime?
+  verifyNote          String?
+  createdAt           DateTime       @default(now())
+
+  @@index([siteId, createdAt])
+}
+
+model LicenseKey {
+  id              String        @id @default(cuid())
+  key             String        @unique
+  siteId          String
+  site            Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  tier            LicenseTier   @default(PRO)
+  maxDevices      Int           @default(50)
+  status          LicenseStatus @default(ACTIVE)
+  activatedAt     DateTime?     @default(now())
+  expiresAt       DateTime
+  deliveryChannel String?
+  lastDeliveredAt DateTime?
+  createdAt       DateTime      @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorEmail String
+  siteId     String?
+  site       Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  action     String
+  details    String
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
